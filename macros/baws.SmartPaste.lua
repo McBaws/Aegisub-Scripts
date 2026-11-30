@@ -16,7 +16,7 @@ script_name = "SmartPaste"
 script_description = "Paste plain text over lines without losing their tags, or paste the times of other lines"
 script_author = "McBaws"
 script_namespace = "baws.SmartPaste"
-script_version = "1.2.0"
+script_version = "1.2.1"
 
 local clipboard = require("aegisub.clipboard")
 
@@ -28,14 +28,12 @@ if havedc then
     }
 end
 
--- text gets handled as a list of "chars": one utf-8 char each, except \N \n \h which count as one
+-- text gets handled as a list of "chars": one utf-8 char each, except \N \n \h which count as one.
+-- they're part of the text like any other char, so the old text's ones get replaced along with it
 
-local BREAKS = {["\\N"] = true, ["\\n"] = true}
 -- anything that separates words
 local SPACES = {[" "] = true, ["\t"] = true, ["\\N"] = true, ["\\n"] = true, ["\\h"] = true,
     ["\194\160"] = true, ["\227\128\128"] = true}
--- spaces that get eaten around a line break that's put back in
-local PLAIN_SPACES = {[" "] = true, ["\t"] = true}
 
 local PUNCT = {}
 for c in ("“ ” ‘ ’ … — – 「 」 『 』 、 。 ！ ？ ， ： ； （ ） « » ・ ～ ♪"):gmatch("%S+") do PUNCT[c] = true end
@@ -80,9 +78,7 @@ end
 
 -- splits the original line into its plain text and the tags sitting in it
 -- tags with no text between them become one group, at = how many chars of text come before it
--- if keep_breaks is off, \N is pulled out like a tag and leaves a space in the text so the words
--- around it stay apart
-local function parse(text, keep_breaks)
+local function parse(text)
     local plain, groups, open = {}, {}, nil
     local function add(s)
         if not open then
@@ -98,16 +94,30 @@ local function parse(text, keep_breaks)
             add(text:sub(i, e))
             i = e + 1
         else
-            local c = chars(text:sub(i, i + 3))[1]
-            if BREAKS[c] and not keep_breaks then
-                if not (open and open.brk) then plain[#plain + 1] = " " end
-                add(c)
-                open.brk = true
+            -- tags with only a line break between them stay one group ("{\i}\N{\i1}"), the break
+            -- itself is still text
+            local j, saw = i, false
+            if open then
+                while j <= #text do
+                    if text:sub(j, j):match("%s") then
+                        j = j + 1
+                    elseif text:match("^\\[Nn]", j) then
+                        saw, j = true, j + 2
+                    else
+                        break
+                    end
+                end
+            end
+            if saw and text:sub(j, j) == "{" then
+                for _, c in ipairs(chars(text:sub(i, j - 1))) do plain[#plain + 1] = c end
+                open.across = true
+                i = j
             else
+                local c = chars(text:sub(i, i + 3))[1]
                 plain[#plain + 1] = c
                 open = nil
+                i = i + #c
             end
-            i = i + #c
         end
     end
     return plain, groups
@@ -302,36 +312,20 @@ local function place(g, plain, OT, PT, pairs_, match, plen)
     end
     -- a tag right before a word belongs to it, same for one right after a word
     local attach = "fwd"
-    if g.brk then
-        attach = "back"
-    elseif SPACES[plain[k + 1]] and not SPACES[plain[k]] then
-        attach = "back"
-    end
+    if SPACES[plain[k + 1]] and not SPACES[plain[k]] then attach = "back" end
     return boundary_offset(map_boundary(b, attach, OT, PT, pairs_), attach, PT, plen)
 end
 
 local function assemble(text, groups, offsets)
-    local out, gi, skip = {}, 1, false
+    local out, gi = {}, 1
     for k = 0, #text do
         while gi <= #groups and offsets[gi] == k do
-            local g = groups[gi]
-            if g.brk then
-                -- the break replaces the space it's sitting on
-                while #out > 0 and out[#out].space do table.remove(out) end
-                skip = true
-            end
-            out[#out + 1] = {s = g.s}
+            out[#out + 1] = groups[gi].s
             gi = gi + 1
         end
-        local c = text[k + 1]
-        if c and not (skip and PLAIN_SPACES[c]) then
-            skip = false
-            out[#out + 1] = {s = c, space = PLAIN_SPACES[c]}
-        end
+        out[#out + 1] = text[k + 1]
     end
-    local s = {}
-    for i, o in ipairs(out) do s[i] = o.s end
-    return table.concat(s)
+    return table.concat(out)
 end
 
 -- tag names, longest first so \fscx isn't read as \fs. some are the same thing under another name
@@ -426,68 +420,64 @@ local function trim_breaks(s)
     return s
 end
 
--- a tag group with its line breaks taken out
-local function strip_breaks(s)
-    local out, i = {}, 1
-    while i <= #s do
-        local e = s:sub(i, i) == "{" and s:find("}", i, true)
-        if e then
-            out[#out + 1] = s:sub(i, e)
-            i = e + 1
-        elseif BREAKS[s:sub(i, i + 1)] then
-            i = i + 2
-        else
-            out[#out + 1] = s:sub(i, i)
-            i = i + 1
-        end
+-- "{\i}{\i1}": something turned off and straight back on, which only made sense with a line break
+-- between them
+local function cancels(s)
+    local blocks = {}
+    for b in s:gmatch("{[^}]*}") do blocks[#blocks + 1] = b end
+    if #blocks ~= 2 then return false end
+    local off, pre1 = split_tags(blocks[1]:sub(2, -2))
+    local on, pre2 = split_tags(blocks[2]:sub(2, -2))
+    if #off == 0 or #off ~= #on or trim(pre1) ~= "" or trim(pre2) ~= "" then return false end
+    local want = {}
+    for _, t in ipairs(off) do
+        local n = t:match("^\\([ibus])0?$")
+        if not n then return false end
+        want[n] = true
     end
-    return table.concat(out)
-end
-
--- a line break that ends up at the start or end of the text, or right next to another one, is dropped.
--- tags stuck to it stay
-local function drop_stray_breaks(text, groups, offsets)
-    local last
-    for i, g in ipairs(groups) do
-        if g.brk then
-            local k, stray = offsets[i], offsets[i] == 0 or offsets[i] == #text
-            if not stray and last then
-                stray = true
-                for c = last + 1, k do
-                    if not SPACES[text[c]] then stray = false end
-                end
-            end
-            if stray then
-                groups[i] = {s = strip_breaks(g.s), at = g.at}
-            else
-                last = k
-            end
-        end
+    for _, t in ipairs(on) do
+        local n = t:match("^\\([ibus])1$")
+        if not n or not want[n] then return false end
+        want[n] = nil
     end
+    return next(want) == nil
 end
 
 local function paste_plain(orig, new, by_char)
     local text = chars(new)
-    local has_breaks = false
-    for _, c in ipairs(text) do
-        if BREAKS[c] then has_breaks = true end
-    end
-    local plain, groups = parse(orig, has_breaks)
+    local plain, groups = parse(orig)
     if #groups == 0 then return new end
+    for _, g in ipairs(groups) do
+        if g.across and cancels(g.s) then g.s = "" end
+    end
 
     local offsets = {}
     if by_char then
+        -- line breaks aren't characters here, a tag goes right before the same character it was before
+        local function is_break(c) return c == "\\N" or c == "\\n" end
         for i, g in ipairs(groups) do
-            offsets[i] = g.at >= #plain and #text or math.min(g.at, #text)
+            if g.at >= #plain then
+                offsets[i] = #text
+            else
+                local n, k, seen = 0, 0, 0
+                for c = 1, g.at do
+                    if not is_break(plain[c]) then n = n + 1 end
+                end
+                while k < #text and (seen < n or is_break(text[k + 1])) do
+                    if not is_break(text[k + 1]) then seen = seen + 1 end
+                    k = k + 1
+                end
+                offsets[i] = k
+            end
         end
     else
         local OT, PT = tokenize(plain), tokenize(text)
-        -- which stretch between tags each word starts in, line breaks don't count
+        -- which stretch between tags each word starts in
         local seg = {}
         for t, tok in ipairs(OT) do
             seg[t] = 0
             for _, g in ipairs(groups) do
-                if g.at <= tok.s and g.s:find("{", 1, true) then seg[t] = seg[t] + 1 end
+                if g.at <= tok.s then seg[t] = seg[t] + 1 end
             end
         end
         local pairs_, match = align(OT, PT, seg)
@@ -500,7 +490,6 @@ local function paste_plain(orig, new, by_char)
         offsets[i] = math.max(0, math.min(#text, offsets[i]))
         if i > 1 and offsets[i] < offsets[i - 1] then offsets[i] = offsets[i - 1] end
     end
-    drop_stray_breaks(text, groups, offsets)
     return assemble(text, groups, offsets)
 end
 
