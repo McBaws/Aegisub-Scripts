@@ -128,14 +128,13 @@ It don’t matter if we have contractions like we’re or they’ve.
 
 ### SmartPaste
 
-Pastes text from your clipboard over the selected lines, but keeps their tags.
+Pastes text from your clipboard over the selected lines, but keeps their tags. It can also intelligently paste over timing from other lines.
 
 **Paste** compares the old text and the new text word by word to decide where each tag goes:
 - Tags at the start of the line stay at the start. Tags at the end stay at the end.
 - If a word is in both texts, its tags stay with it.
 - If a word was changed, its tags move to the new word.
 - If you changed a whole sentence, tags after it go after the new sentence.
-- `\N` line breaks stay in the same place. If your new text has its own `\N`, those are used instead.
 
 Original:
 ```
@@ -168,3 +167,27 @@ If the text you copy starts with tags, they get added to the line's tags. If the
 
 Comments like `{TL note}` are kept in their own `{}`. \
 If the text you copy has tags anywhere else, it gets pasted exactly as is.
+
+**Paste Times** pastes over the timing from another script without touching your text. Copy the lines you want the timing from, select the lines whose timing you want changed, and run it. It will intelligently detect splits, joins, and all kinds of special cases. 
+
+If there's any ambiguity, a popup will appear that lets you decide how to handle it. **Paste Times (Review)** will generate the popup for every line.
+
+Original:
+```
+0:18:23.01 - 0:18:25.42  It's over, Anakin!
+0:18:25.42 - 0:18:28.04  I have the high ground!
+0:18:28.04 - 0:18:29.59  You underestimate {\alpha&HFF&}my power!
+0:18:29.59 - 0:18:31.34  You underestimate my power!
+```
+Copied:
+```
+0:18:23.15 - 0:18:28.05  It's over, Anakin. I've got the high ground.
+0:18:28.05 - 0:18:31.34  You're underestimating my power!
+```
+Result:
+```
+0:18:23.15 - 0:18:25.42  It's over, Anakin!
+0:18:25.42 - 0:18:28.05  I have the high ground!
+0:18:28.05 - 0:18:29.59  You underestimate {\alpha&HFF&}my power!
+0:18:29.59 - 0:18:31.34  You underestimate my power!
+```

@@ -216,17 +216,17 @@
       "url": "@{baseUrl}#@{namespace}",
       "author": "McBaws",
       "name": "SmartPaste",
-      "description": "Paste plain text over lines without losing their tags",
+      "description": "Paste plain text over lines without losing their tags, or paste the times of other lines",
       "channels": {
         "stable": {
-          "version": "1.1.0",
-          "released": "2026-11-28",
+          "version": "1.2.0",
+          "released": "2026-11-30",
           "default": true,
           "files": [
             {
               "name": ".lua",
               "url": "@{fileBaseUrl}@{fileName}",
-              "sha1": "e32228c1c6b36ee3289aeac883b31e3e38b3f8b0"
+              "sha1": "59dcb38ea4ac63addc1940c56afb25524e1fef2b"
             }
           ]
         }
@@ -237,6 +237,12 @@
         ],
         "1.1.0": [
           "Recognize full event lines and only paste their text"
+        ],
+        "1.1.1": [
+          "Never leave a line break at the start or end of the line"
+        ],
+        "1.2.0": [
+          "Add Paste Times"
         ]
       }
     }
